@@ -363,6 +363,47 @@ def test_draft_count_uses_draft_ids_and_defaults_to_one():
     assert dashboard._draft_count({}) == 1
 
 
+@pytest.mark.parametrize("src, expected", [
+    # Draft ids stored → a draft exists whatever the status is.
+    ({"zoho_draft_ids": ["d1"], "status": "needs_clarification"}, True),
+    ({"zoho_draft_id": "d1", "status": "escalated"}, True),
+    ({"zoho_draft_ids": ["d1", "d2"], "zoho_draft_id": "d2"}, True),
+    # Older records have no draft ids → fall back to the resolved status.
+    ({"status": "resolved"}, True),
+    ({"zoho_draft_ids": [], "status": "resolved"}, True),
+    # Neither draft ids nor a resolved status.
+    ({"status": "escalated"}, False),
+    ({"zoho_draft_ids": [], "zoho_draft_id": None, "status": "open"}, False),
+    ({}, False),
+])
+def test_has_draft_counts_draft_ids_or_resolved_status(src, expected):
+    assert dashboard._has_draft(src) is expected
+
+
+def test_fetch_ticket_rows_counts_draft_ids_even_when_status_is_not_resolved():
+    tickets = [
+        _ticket("a1", _utc(2026, 10, 5, 10), "general", "x", "needs_clarification", ["d1", "d2"]),
+        _ticket("a2", _utc(2026, 10, 5, 11), "general", "x", "resolved"),
+        _ticket("a3", _utc(2026, 10, 5, 12), "general", "x", "escalated"),
+    ]
+
+    def scan(_client, index, query, size=1000, **_):
+        if index == dashboard.es_manager.user_tickets_index:
+            for t in tickets:
+                yield {"_id": t["ticket_id"], "_source": t}
+
+    with patch.object(dashboard.es_manager, "client", MagicMock()), \
+         patch.object(dashboard.helpers, "scan", side_effect=scan):
+        rows = {r.ticket_id: r for r in dashboard._fetch_ticket_rows(date(2026, 10, 1), date(2026, 10, 31))}
+
+    assert (rows["a1"].is_draft, rows["a1"].draft_count) == (True, 2)   # draft ids, not resolved
+    assert (rows["a2"].is_draft, rows["a2"].draft_count) == (True, 1)   # older record, resolved only
+    assert (rows["a3"].is_draft, rows["a3"].draft_count) == (False, 0)  # no draft at all
+
+    metrics = dashboard._metrics(rows.values())
+    assert (metrics.tickets_received, metrics.tickets_processed, metrics.drafts_created) == (3, 2, 3)
+
+
 def test_fetch_ticket_rows_stores_helpful_counts_per_ticket(fake_es):
     rows = {r.ticket_id: r for r in dashboard._fetch_ticket_rows(date(2026, 10, 1), date(2026, 10, 31))}
     assert (rows["t2"].helpful_count, rows["t2"].not_helpful_count) == (1, 1)

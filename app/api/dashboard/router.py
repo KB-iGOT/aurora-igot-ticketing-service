@@ -602,6 +602,13 @@ def _local_day_start_utc(day: date) -> str:
     return datetime.combine(day, time.min, DASHBOARD_TZ).astimezone(timezone.utc).isoformat()
 
 
+def _has_draft(src: Dict[str, Any]) -> bool:
+    """True when Aurora created a draft: draft ids if stored, else a resolved status (older records)."""
+    if src.get("zoho_draft_ids") or src.get("zoho_draft_id"):
+        return True
+    return src.get("status") == DRAFT_STATUS
+
+
 def _draft_count(src: Dict[str, Any]) -> int:
     """Distinct Aurora drafts on a processed ticket; 1 for older records without draft ids."""
     ids = {str(i) for i in (src.get("zoho_draft_ids") or []) if i}
@@ -640,7 +647,7 @@ def _fetch_ticket_rows(start: date, end: date) -> List[_TicketRow]:
             created = _parse_es_datetime(src.get("created_at"))
             if not created:
                 continue
-            is_draft = src.get("status") == DRAFT_STATUS
+            is_draft = _has_draft(src)
             rows.append(_TicketRow(
                 ticket_id=str(src.get("ticket_id") or hit.get("_id")),
                 day=created.astimezone(DASHBOARD_TZ).date(),
