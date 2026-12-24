@@ -346,6 +346,190 @@ def test_classification_prompt_requests_use_case_field():
         assert tag in rendered
 
 
+def test_classification_prompt_keeps_bare_login_problem_out_of_access_revoked():
+    """A login complaint alone must go to `general` (disabled -> out-of-scope comment),
+    not to Access Revoked. Also proves the prompt still .format()s (no stray braces)."""
+    from app.core.utils.prompt_templates import CLASSIFICATION_PROMPT
+
+    rendered = CLASSIFICATION_PROMPT.format(categories="a", subcategory_hint="b", message="c")
+    assert 'A login problem on its own is NOT "Access Revoked"' in rendered
+    assert "Do not infer revoked access" in rendered
+    # The revoked-access signals that DO keep a ticket in the Access Revoked flow stay documented.
+    assert '"Not My User"' in rendered
+    assert "Transfer Request" in rendered
+
+
+_ALL_SOP_CATEGORIES = [
+    "ca_apar_issue", "profile_and_user_management", "content_related_issue",
+    "recognition_and_engagement", "general",
+]
+_LOGIN_MESSAGE_HI = "मेरा iGOT कर्मयोगी पोर्टल पर लॉगिन नहीं हो पा रहा है।"
+
+
+def _run_intake_with_shipped_config(
+    classifier_payload, message, sop_categories=None, raw_content=None, llm_error=None,
+):
+    """Run intake_node with a canned classifier reply and the SHIPPED ENABLED_CATEGORIES /
+    DISABLED_USE_CASES (deliberately not patched), so the test follows production config.
+
+    `raw_content` replaces the JSON reply text (e.g. a ```json fenced block); `llm_error`
+    makes the classifier call raise; `sop_categories` overrides the discovered category list.
+    """
+    mock_llm_response = MagicMock(spec=AIMessage)
+    mock_llm_response.content = raw_content if raw_content is not None else json.dumps(classifier_payload)
+    mock_llm_response.usage_metadata = {}
+
+    state = {
+        "ticket_id": "test_login_kb16776",
+        "email": "user@gov.in",
+        "message": message,
+        "is_continuation": False,
+    }
+    with patch("app.core.graph.nodes.intake_node.VALIDATE_EMAIL", False), \
+         patch("app.core.graph.nodes.intake_node.detect_junk", return_value=(False, 0.0, "")), \
+         patch("app.core.graph.nodes.intake_node.fetch_sop_categories",
+               return_value=sop_categories or _ALL_SOP_CATEGORIES), \
+         patch("app.core.graph.nodes.intake_node.ticket_tracker"), \
+         patch("app.core.graph.nodes.intake_node._llm") as mock_llm:
+        if llm_error is not None:
+            mock_llm.invoke.side_effect = llm_error
+        else:
+            mock_llm.invoke.return_value = mock_llm_response
+        return intake_node(state)
+
+
+def test_login_complaint_classified_as_general_is_skipped_with_shipped_config():
+    """KB-16776: a bare login complaint is classified `general`, which is not enabled, so the
+    workflow is skipped (out-of-scope comment, no draft) instead of entering Access Revoked."""
+    new_state = _run_intake_with_shipped_config(
+        {
+            "category": "general",
+            "main_category": "general",
+            "sub_category": "other",
+            "use_case": "",
+            "confidence": 0.9,
+            "reason": "Login problem with no revoked-access wording.",
+        },
+        _LOGIN_MESSAGE_HI,
+    )
+
+    assert new_state["category"] == "general"
+    assert new_state["is_category_disabled"] is True
+    assert new_state["is_resolved"] is True
+    assert new_state["final_response"] == ""
+
+
+def test_access_revoked_ticket_still_runs_with_shipped_config():
+    """KB-16776: a message with the revoked-access wording keeps the Access Revoked flow."""
+    new_state = _run_intake_with_shipped_config(
+        {
+            "category": "profile_and_user_management",
+            "main_category": "profile_and_user_management",
+            "sub_category": "Access Revoked",
+            "use_case": "",
+            "confidence": 0.9,
+            "reason": "User quotes the revoked-access message.",
+        },
+        "Your access has been revoked because your organization no longer identifies you as a user.",
+    )
+
+    assert new_state["category"] == "profile_and_user_management"
+    assert new_state["sub_category"] == "access_revoked"
+    assert not new_state.get("is_category_disabled")
+    assert new_state["is_resolved"] is False
+
+
+_LOGIN_ENGLISH = "not able to login to karmayogi portal"
+
+
+def test_unknown_login_category_from_classifier_falls_back_to_general_and_is_skipped():
+    """If the classifier invents a `login_issue` category (the old KB folder name), intake
+    normalises it to `general` with capped confidence, so the ticket is still out of scope."""
+    new_state = _run_intake_with_shipped_config(
+        {"category": "login_issue", "main_category": "login_issue", "sub_category": "",
+         "confidence": 0.95, "reason": "Login problem."},
+        _LOGIN_ENGLISH,
+    )
+
+    assert new_state["category"] == "general"
+    assert new_state["main_category"] == "general"
+    assert new_state["confidence"] == 0.6
+    assert new_state["is_category_disabled"] is True
+
+
+def test_general_reply_when_general_is_not_a_discovered_category_is_still_skipped():
+    new_state = _run_intake_with_shipped_config(
+        {"category": "general", "main_category": "something-else", "sub_category": "other",
+         "confidence": 0.9, "reason": "No SOP match."},
+        _LOGIN_ENGLISH,
+        sop_categories=["ca_apar_issue", "profile_and_user_management"],
+    )
+
+    assert new_state["category"] == "general"
+    assert new_state["main_category"] == "general"
+    assert new_state["is_category_disabled"] is True
+
+
+def test_classifier_failure_defaults_to_general_and_is_skipped():
+    """If the classifier call crashes, intake keeps its `general` default (never Access Revoked)."""
+    new_state = _run_intake_with_shipped_config(None, _LOGIN_ENGLISH, llm_error=RuntimeError("LLM down"))
+
+    assert new_state["category"] == "general"
+    assert new_state["confidence"] == 0.5
+    assert new_state["is_category_disabled"] is True
+
+
+# ── Remaining intake_node branches (kept here so the module is fully covered) ──
+
+def test_classifier_reply_wrapped_in_json_code_fence_is_parsed():
+    fenced = (
+        "```json\n"
+        + json.dumps({"category": "general", "main_category": "general", "sub_category": "other",
+                      "confidence": 0.9, "reason": "Login problem."})
+        + "\n```"
+    )
+    new_state = _run_intake_with_shipped_config(None, _LOGIN_ENGLISH, raw_content=fenced)
+
+    assert new_state["category"] == "general"
+    assert new_state["confidence"] == 0.9
+    assert new_state["is_category_disabled"] is True
+
+
+def test_sub_category_returned_as_key_instead_of_label_is_resolved():
+    new_state = _run_intake_with_shipped_config(
+        {"category": "profile_and_user_management", "main_category": "profile_and_user_management",
+         "sub_category": "access_revoked", "confidence": 0.9, "reason": "Quotes revoked access."},
+        "Your access has been revoked.",
+    )
+
+    assert new_state["sub_category"] == "access_revoked"
+    assert new_state["sub_category_label"] == "Access Revoked"
+    assert not new_state.get("is_category_disabled")
+
+
+def test_invalid_email_domain_exits_before_classification():
+    state = {"ticket_id": "t-domain", "email": "user@not-allowed.example", "message": _LOGIN_ENGLISH,
+             "is_continuation": False}
+    with patch("app.core.graph.nodes.intake_node.VALIDATE_EMAIL", True), \
+         patch("app.core.graph.nodes.intake_node.is_domain_allowed", return_value=False), \
+         patch("app.core.graph.nodes.intake_node.ticket_tracker"), \
+         patch("app.core.graph.nodes.intake_node._llm") as mock_llm:
+        new_state = intake_node(state)
+
+    assert new_state["is_resolved"] is True
+    assert new_state["category"] == "general"
+    assert new_state["final_response"] == ""
+    mock_llm.invoke.assert_not_called()
+
+
+def test_general_category_is_not_enabled_so_login_tickets_are_skipped():
+    """The login rule relies on `general` staying outside ENABLED_CATEGORIES."""
+    from app.core.utils.constants import ENABLED_CATEGORIES
+
+    assert "general" not in ENABLED_CATEGORIES
+    assert "*" not in ENABLED_CATEGORIES
+
+
 def test_disabled_use_cases_defaults():
     from app.core.utils.constants import DISABLED_USE_CASES
 

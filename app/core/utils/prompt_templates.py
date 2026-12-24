@@ -228,6 +228,11 @@ CRITICAL CLASSIFICATION RULES & PROCESS:
      category="profile_and_user_management", sub_category="Access Revoked".
    - A short how-to such as "how do I raise a Transfer Request?" still counts — no account
      detail is needed to classify it.
+   - A login problem on its own is NOT "Access Revoked": "cannot log in", "unable to sign in",
+     "login not working", "forgot/reset password", an error on the login page, or "portal not
+     opening for me", WITHOUT the revoked-access wording, "Not My User", or a Transfer Request
+     described above -> category="general", sub_category="other". Do not infer revoked access
+     from a login complaint alone.
 
 5B. "DESIGNATION NOT FOUND" vs "DESIGNATION NOT VERIFIED" DISAMBIGUATION (check this BEFORE
     finalizing the sub-category — merely mentioning "designation" is NOT enough on its own to
