@@ -36,6 +36,7 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 
 from app.core.utils.constants import GraphStage, get_llm_model
 from app.core.utils.es_utils import es_manager
+from app.core.utils.helpers import llm_text
 
 logger = logging.getLogger(__name__)
 
@@ -476,7 +477,7 @@ class TicketStore:
                 SystemMessage(content="You are a JSON-only classifier. No markdown."),
                 HumanMessage(content=prompt),
             ])
-            raw = resp.content.strip().lstrip("```json").lstrip("```").rstrip("```").strip()
+            raw = llm_text(resp).strip().lstrip("```json").lstrip("```").rstrip("```").strip()
 
             # Track token usage
             if ticket_id:

@@ -76,7 +76,7 @@ from app.core.utils.constants import (
     ITEM_EVENT,
     build_unregistered_content_email,
 )
-from app.core.utils.helpers import mask_pii_default
+from app.core.utils.helpers import llm_text, mask_pii_default
 from app.core.utils.token_tracker import token_tracker
 from app.core.utils.prompt_templates import (
     CERTIFICATE_NAME_ISSUE_SYSTEM_PROMPT,
@@ -294,7 +294,7 @@ class ContentRelatedSubgraph(BaseSubgraph):
                 node="item_name_check",
                 category=self.CATEGORY,
             )
-            raw = resp.content.strip().lstrip("```json").lstrip("```").rstrip("```").strip()
+            raw = llm_text(resp).strip().lstrip("```json").lstrip("```").rstrip("```").strip()
             return json.loads(raw).get("name_mentioned") is False
         except Exception as e:
             logger.warning(f"[{self.CATEGORY}] item-name check failed, not asking for it: {e}")

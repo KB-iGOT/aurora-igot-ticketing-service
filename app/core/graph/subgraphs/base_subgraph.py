@@ -28,6 +28,7 @@ from langgraph.graph import END, StateGraph
 
 from app.core.graph.state import TicketState
 from app.core.utils.constants import GraphStage, get_llm_model
+from app.core.utils.helpers import llm_text
 from app.core.utils.prompt_templates import (
     BASE_DECIDE_HUMAN_MESSAGE,
     BASE_DECIDE_SYSTEM,
@@ -43,8 +44,8 @@ _llm = ChatGoogleGenerativeAI(model=get_llm_model(GraphStage.SUBGRAPH_PLANNING),
 
 # Separate LLM for the tool-calling execute loop.
 # Gemini 3.x models require each function call's `thought_signature` to be sent
-# back on the next turn. langchain-google-genai 2.1.12 drops it, so with a 3.x
-# model the second call of this loop fails with a 400.
+# back on the next turn. Older connectors (langchain-google-genai 2.x) drop it,
+# which makes the second call of this loop fail with a 400.
 _llm_execute = ChatGoogleGenerativeAI(
     model=get_llm_model(GraphStage.SUBGRAPH_EXECUTION),
     temperature=0,
@@ -309,7 +310,7 @@ class BaseSubgraph(ABC):
 
         try:
             plan_resp = _llm.invoke(messages)
-            plan = plan_resp.content.strip()
+            plan = llm_text(plan_resp).strip()
             _usage = getattr(plan_resp, "usage_metadata", None) or {}
             token_tracker.record(
                 ticket_id=state.get("ticket_id", ""),
@@ -499,7 +500,7 @@ class BaseSubgraph(ABC):
         reason              = ""
         try:
             decide_resp = _llm.invoke(messages)
-            raw = decide_resp.content.strip().lstrip("```json").lstrip("```").rstrip("```").strip()
+            raw = llm_text(decide_resp).strip().lstrip("```json").lstrip("```").rstrip("```").strip()
             _usage = getattr(decide_resp, "usage_metadata", None) or {}
             token_tracker.record(
                 ticket_id=state.get("ticket_id", ""),

@@ -36,6 +36,7 @@ from app.core.utils.helpers import (
     fetch_sop_categories,
     fetch_user_info,
     is_domain_allowed,
+    llm_text,
 )
 from app.core.utils.prompt_templates import (
     CATEGORY_SUBCATEGORY_MAP,
@@ -215,7 +216,7 @@ def intake_node(state: TicketState) -> TicketState:
             node="classification",
             category="intake",
         )
-        raw = response.content.strip()
+        raw = llm_text(response).strip()
         if raw.startswith("```"):
             raw = raw.split("```")[1]
             raw = raw.removeprefix("json")

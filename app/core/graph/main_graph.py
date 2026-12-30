@@ -64,6 +64,7 @@ from app.core.graph.subgraphs.recognition_engagement_subgraph import (
     recognition_engagement_subgraph,
 )
 from app.core.utils.constants import GraphStage, build_email_html, get_llm_model
+from app.core.utils.helpers import llm_text
 
 logger = logging.getLogger(__name__)
 
@@ -241,7 +242,7 @@ def quality_gate_node(state: TicketState) -> TicketState:
                 HumanMessage(content=QUALITY_GATE_HUMAN_PROMPT.format(final_response=mask_pii_default(final_response)))
             ]
             response = _llm_quality.invoke(messages)
-            raw = response.content.strip().lstrip("```json").lstrip("```").rstrip("```").strip()
+            raw = llm_text(response).strip().lstrip("```json").lstrip("```").rstrip("```").strip()
             parsed = json.loads(raw)
             if parsed.get("has_repetition"):
                 reason = parsed.get("reason", "Duplicate greeting/salutation detected.")

@@ -47,6 +47,25 @@ def fetch_sop_categories() -> list:
     return _SOP_CATEGORIES
 
 
+# ── LLM replies ────────────────────────────────────────────────────────────────
+
+def llm_text(response) -> str:
+    """
+    Return the text of an LLM reply.
+
+    Depending on the model and connector version, `response.content` is either a
+    plain str or a list of blocks. Only the text blocks are kept.
+    """
+    content = response.content
+    if not isinstance(content, list):
+        return content
+    return "".join(
+        block if isinstance(block, str) else block.get("text", "")
+        for block in content
+        if isinstance(block, str) or block.get("type") == "text"
+    )
+
+
 # ── Junk detection ─────────────────────────────────────────────────────────────
 
 def detect_junk(
@@ -69,7 +88,7 @@ def detect_junk(
             SystemMessage(content=INTAKE_JUNK_CLASSIFIER_SYSTEM),
             HumanMessage(content=prompt),
         ])
-        raw = response.content.strip()
+        raw = llm_text(response).strip()
 
         # Track token usage if ticket_id is provided
         if ticket_id:
